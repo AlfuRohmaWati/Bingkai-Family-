@@ -1,4 +1,3 @@
-admin.js
 /* ==========================================================
    BINGKAI FAMILY - ADMIN DASHBOARD LOGIC
    ----------------------------------------------------------
@@ -664,4 +663,851 @@ console.log("BINGKAI FAMILY Dashboard siap (RTDB mode, optimized).");
 // 8. TAB SWITCHING (Album ↔ Generasi)
 // =========================================================
 
-const tabB
+const tabBtns = document.querySelectorAll(".tab-btn");
+const tabContents = document.querySelectorAll(".tab-content");
+
+tabBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = btn.dataset.tab;
+    tabBtns.forEach((b) => b.classList.toggle("active", b === btn));
+    tabContents.forEach((c) => {
+      const isActive = c.id === "tab-" + tab;
+      c.classList.toggle("active", isActive);
+      c.hidden = !isActive;
+    });
+
+    if (tab === "generasi") {
+      loadGenerations();
+    } else if (tab === "kalender") {
+      loadEvents();
+    } else if (tab === "sejarah") {
+      loadArticles();
+    }
+  });
+});
+
+// =========================================================
+// 9. GENERASI CRUD
+// =========================================================
+
+const genList = document.getElementById("genList");
+const genListContainer = document.getElementById("genListContainer");
+const genFormContainer = document.getElementById("genFormContainer");
+const genForm = document.getElementById("genForm");
+const genFormTitle = document.getElementById("genFormTitle");
+const btnAddGen = document.getElementById("btnAddGen");
+const btnAddMember = document.getElementById("btnAddMember");
+const btnAddMilestone = document.getElementById("btnAddMilestone");
+const btnCancelGen = document.getElementById("btnCancelGen");
+const btnCancelGen2 = document.getElementById("btnCancelGen2");
+const btnSaveGen = document.getElementById("btnSaveGen");
+const genMembersContainer = document.getElementById("genMembersContainer");
+const genMilestonesContainer = document.getElementById("genMilestonesContainer");
+
+btnAddGen?.addEventListener("click", () => showGenForm(null));
+btnCancelGen?.addEventListener("click", cancelGenForm);
+btnCancelGen2?.addEventListener("click", cancelGenForm);
+btnAddMember?.addEventListener("click", () => addGenMemberRow(null));
+btnAddMilestone?.addEventListener("click", () => addGenMilestoneRow(null));
+
+// Load daftar generasi
+async function loadGenerations() {
+  if (!genList) return;
+  genList.innerHTML = '<div class="gen-empty">Memuat generasi...</div>';
+
+  try {
+    const snap = await withTimeout(
+      get(query(ref(db, "generations"), orderByChild("order"))),
+      DB_TIMEOUT,
+      "Gagal memuat generasi: timeout."
+    );
+
+    if (!snap.exists()) {
+      genList.innerHTML =
+        '<div class="gen-empty">Belum ada generasi. Klik "+ Tambah Generasi" untuk membuat.</div>';
+      return;
+    }
+
+    const gens = [];
+    snap.forEach((child) => {
+      gens.push({ id: child.key, ...child.val() });
+    });
+
+    genList.innerHTML = "";
+    gens.forEach((g) => {
+      const memberCount = g.members ? Object.keys(g.members).length : 0;
+      const card = document.createElement("div");
+      card.className = "gen-list-card";
+      card.innerHTML = `
+        <div class="gen-list-info">
+          <strong>${escapeHtml(g.title || "(tanpa judul)")}</strong>
+          ${g.subtitle ? `<span>${escapeHtml(g.subtitle)}</span>` : ""}
+          <small>${escapeHtml(g.period || "")} • ${memberCount} anggota • ID: <code>${escapeHtml(g.id)}</code></small>
+        </div>
+        <div class="gen-list-actions">
+          <button type="button" class="btn-edit">Edit</button>
+          <button type="button" class="btn-delete">Hapus</button>
+        </div>
+      `;
+      card.querySelector(".btn-edit").addEventListener("click", () => showGenForm(g));
+      card.querySelector(".btn-delete").addEventListener("click", () => deleteGeneration(g.id, g.title));
+      genList.appendChild(card);
+    });
+  } catch (err) {
+    console.error("[Generasi] Load error:", err);
+    genList.innerHTML =
+      '<div class="gen-empty">Gagal memuat: ' + friendlyDbError(err) + "</div>";
+  }
+}
+
+// Tampilkan form (empty untuk baru, filled untuk edit)
+function showGenForm(gen) {
+  genListContainer.hidden = true;
+  genFormContainer.hidden = false;
+
+  genFormTitle.textContent = gen
+    ? "Edit Generasi"
+    : "Tambah Generasi Baru";
+
+  const idField = document.getElementById("genId");
+  idField.value = gen ? gen.id : "";
+  idField.readOnly = !!gen;
+
+  document.getElementById("genTitle").value = gen ? (gen.title || "") : "";
+  document.getElementById("genSubtitle").value = gen ? (gen.subtitle || "") : "";
+  document.getElementById("genPeriod").value = gen ? (gen.period || "") : "";
+  document.getElementById("genOrder").value = gen ? (gen.order || "") : "";
+  document.getElementById("genStory").value = gen ? (gen.story || "") : "";
+  document.getElementById("genQuote").value = gen ? (gen.quote || "") : "";
+  document.getElementById("genQuoteAuthor").value = gen ? (gen.quoteAuthor || "") : "";
+
+  // Render members
+  genMembersContainer.innerHTML = "";
+  if (gen && gen.members) {
+    Object.entries(gen.members).forEach(([key, m]) => {
+      addGenMemberRow({ ...m, _key: key });
+    });
+  }
+
+  // Render milestones
+  genMilestonesContainer.innerHTML = "";
+  if (gen && gen.milestones) {
+    Object.entries(gen.milestones).forEach(([key, ms]) => {
+      addGenMilestoneRow({ ...ms, _key: key });
+    });
+  }
+}
+
+function cancelGenForm() {
+  genListContainer.hidden = false;
+  genFormContainer.hidden = true;
+}
+
+// Tambah row anggota generasi
+function addGenMemberRow(member) {
+  const row = document.createElement("div");
+  row.className = "sub-form-row member-row";
+  row.dataset.subId = member && member._key
+    ? member._key
+    : "m" + Date.now() + Math.random().toString(36).slice(2, 6);
+
+  const birthMonth = member ? (member.birthMonth || "") : "";
+  const birthDay = member ? (member.birthDay || "") : "";
+
+  const monthOptions = buildMonthOptions(birthMonth);
+  const dayOptions = buildDayOptions(birthDay);
+
+  row.innerHTML = `
+    <div class="member-photo-field">
+      <div class="member-photo-preview">👤</div>
+      <div class="member-photo-actions">
+        <button type="button" class="btn-upload-photo">📷 Upload Foto</button>
+        <button type="button" class="btn-clear-photo">Hapus Foto</button>
+        <input type="file" class="m-photo-file" accept="image/*" hidden>
+      </div>
+      <div class="member-order-buttons">
+        <button type="button" class="btn-move-up" title="Pindah ke atas">↑</button>
+        <button type="button" class="btn-move-down" title="Pindah ke bawah">↓</button>
+      </div>
+    </div>
+    <input type="text" class="m-photo" placeholder="Atau ketik emoji (👴) atau URL foto"
+      value="${escapeAttr(member ? member.photo : "")}">
+    <input type="text" class="m-name" placeholder="Nama panggilan"
+      value="${escapeAttr(member ? member.name : "")}">
+    <input type="text" class="m-fullname" placeholder="Nama lengkap"
+      value="${escapeAttr(member ? member.fullName : "")}">
+    <input type="text" class="m-birth-year" placeholder="Tahun lahir (1925)"
+      value="${escapeAttr(member ? member.birthYear : "")}">
+    <input type="text" class="m-death-year" placeholder="Tahun wafat (kosongkan jika masih hidup)"
+      value="${escapeAttr(member ? member.deathYear : "")}">
+    <div class="m-birthday-field">
+      <label><span>🎂 Bulan Lahir</span>
+        <select class="m-birth-month">
+          <option value="">— (opsional) —</option>
+          ${monthOptions}
+        </select>
+      </label>
+      <label><span>Tanggal</span>
+        <select class="m-birth-day">
+          <option value="">—</option>
+          ${dayOptions}
+        </select>
+      </label>
+    </div>
+    <textarea class="m-bio" placeholder="Bio singkat">${escapeHtml(member ? (member.bio || "") : "")}</textarea>
+    <button type="button" class="btn-remove-row">Hapus Anggota</button>
+  `;
+
+  // Wire up photo upload
+  const photoInput = row.querySelector(".m-photo");
+  const photoFile = row.querySelector(".m-photo-file");
+  const preview = row.querySelector(".member-photo-preview");
+
+  row.querySelector(".btn-upload-photo").addEventListener("click", () => {
+    photoFile.click();
+  });
+
+  photoFile.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      alert("File harus berupa gambar.");
+      e.target.value = "";
+      return;
+    }
+
+    try {
+      const dataUrl = await compressProfilePhoto(file);
+      photoInput.value = dataUrl;
+      updateMemberPhotoPreview(preview, dataUrl);
+    } catch (err) {
+      alert("Gagal upload foto: " + err.message);
+    }
+
+    e.target.value = "";
+  });
+
+  row.querySelector(".btn-clear-photo").addEventListener("click", () => {
+    photoInput.value = "";
+    updateMemberPhotoPreview(preview, "");
+  });
+
+  photoInput.addEventListener("input", () => {
+    updateMemberPhotoPreview(preview, photoInput.value);
+  });
+
+  row.querySelector(".btn-remove-row").addEventListener("click", () => row.remove());
+
+  // Tombol move up: pindahkan row ke atas (swap dengan row sebelumnya)
+  row.querySelector(".btn-move-up").addEventListener("click", () => {
+    const prev = row.previousElementSibling;
+    if (prev && prev.classList.contains("sub-form-row")) {
+      genMembersContainer.insertBefore(row, prev);
+    }
+  });
+
+  // Tombol move down: pindahkan row ke bawah (swap dengan row setelahnya)
+  row.querySelector(".btn-move-down").addEventListener("click", () => {
+    const next = row.nextElementSibling;
+    if (next && next.classList.contains("sub-form-row")) {
+      genMembersContainer.insertBefore(next, row);
+    }
+  });
+
+  // Initial preview dari data yang sudah ada
+  updateMemberPhotoPreview(preview, member ? (member.photo || "") : "");
+
+  genMembersContainer.appendChild(row);
+}
+
+/**
+ * Update preview foto anggota di form admin.
+ * - Kalau photoValue kosong → tampilkan placeholder 👤
+ * - Kalau photoValue URL/data URL → tampilkan sebagai <img>
+ * - Kalau photoValue emoji/text → tampilkan sebagai text
+ */
+function updateMemberPhotoPreview(previewEl, photoValue) {
+  if (!photoValue) {
+    previewEl.innerHTML = "👤";
+    return;
+  }
+
+  if (photoValue.startsWith("http://") ||
+      photoValue.startsWith("https://") ||
+      photoValue.startsWith("data:")) {
+    previewEl.innerHTML = '<img src="' + photoValue + '" alt="Preview">';
+  } else {
+    // Emoji atau text
+    previewEl.innerHTML = escapeHtml(photoValue);
+  }
+}
+
+// Tambah row milestone
+function addGenMilestoneRow(milestone) {
+  const row = document.createElement("div");
+  row.className = "sub-form-row";
+  row.dataset.subId = milestone && milestone._key
+    ? milestone._key
+    : "ms" + Date.now() + Math.random().toString(36).slice(2, 6);
+
+  row.innerHTML = `
+    <input type="text" class="ms-year" placeholder="Tahun (contoh: 1945)"
+      value="${escapeAttr(milestone ? milestone.year : "")}">
+    <input type="text" class="ms-event" placeholder="Event / milestone"
+      value="${escapeAttr(milestone ? milestone.event : "")}">
+    <button type="button" class="btn-remove-row">Hapus Milestone</button>
+  `;
+         row.querySelector(".btn-remove-row").addEventListener("click", () => row.remove());
+  genMilestonesContainer.appendChild(row);
+}
+
+// Submit form generasi
+genForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+
+  const id = document.getElementById("genId").value.trim();
+  if (!id) {
+    alert("ID generasi wajib diisi (misal: gen1, gen2).");
+    return;
+  }
+  if (!/^[a-zA-Z0-9\-]+$/.test(id)) {
+    alert("ID hanya boleh huruf, angka, dan tanda hubung. Tanpa spasi.");
+    return;
+  }
+
+  const title = document.getElementById("genTitle").value.trim();
+  if (!title) {
+    alert("Judul wajib diisi.");
+    return;
+  }
+
+  // Kumpulkan data
+  const subtitle = document.getElementById("genSubtitle").value.trim();
+  const period = document.getElementById("genPeriod").value.trim();
+  const orderRaw = document.getElementById("genOrder").value.trim();
+  const story = document.getElementById("genStory").value.trim();
+  const quote = document.getElementById("genQuote").value.trim();
+  const quoteAuthor = document.getElementById("genQuoteAuthor").value.trim();
+  const order = orderRaw ? (parseInt(orderRaw, 10) || 1) : 1;
+  const isEdit = document.getElementById("genId").readOnly;
+
+  // Cegah penimpaan generasi lain saat membuat baru
+  if (!isEdit) {
+    try {
+      const existing = await get(ref(db, "generations/" + id));
+      if (existing.exists()) {
+        alert('ID "' + id + '" sudah dipakai generasi lain. ' +
+          'Pakai ID lain, atau buka generasi tersebut untuk mengedit.');
+        return;
+      }
+    } catch (err) {
+      console.error("[Generasi] Cek ID error:", err);
+      alert("Gagal memeriksa ID: " + friendlyDbError(err));
+      return;
+    }
+  }
+
+  // Anggota dari baris form (urutan DOM = urutan tampil)
+  const members = {};
+  const memberRows = genMembersContainer.querySelectorAll(
+    ".sub-form-row.member-row"
+  );
+  let memberOrder = 1;
+  for (const row of memberRows) {
+    const val = (sel) => {
+      const el = row.querySelector(sel);
+      return el ? el.value.trim() : "";
+    };
+
+    const name = val(".m-name");
+    const hasData =
+      val(".m-photo") || val(".m-fullname") || val(".m-birth-year") ||
+      val(".m-death-year") || val(".m-bio") ||
+      val(".m-birth-month") || val(".m-birth-day");
+
+    // Baris benar-benar kosong → lewati
+    if (!name && !hasData) continue;
+
+    if (!name) {
+      alert("Ada baris anggota tanpa nama. Isi nama panggilannya " +
+        "atau hapus barisnya.");
+      return;
+    }
+
+    const key = row.dataset.subId || ("m" + Date.now() + memberOrder);
+    const member = { name: name, order: memberOrder };
+
+    const fullName = val(".m-fullname");
+    const photo = val(".m-photo");
+    const birthYear = val(".m-birth-year");
+    const deathYear = val(".m-death-year");
+    const birthMonth = val(".m-birth-month");
+    const birthDay = val(".m-birth-day");
+    const bio = val(".m-bio");
+
+    if (fullName) member.fullName = fullName;
+    if (photo) member.photo = photo;
+    if (birthYear) member.birthYear = birthYear;
+    if (deathYear) member.deathYear = deathYear;
+    if (birthMonth) member.birthMonth = parseInt(birthMonth, 10);
+    if (birthDay) member.birthDay = parseInt(birthDay, 10);
+    if (bio) member.bio = bio;
+
+    members[key] = member;
+    memberOrder++;
+  }
+
+  // Milestone dari baris form
+  const milestones = {};
+  genMilestonesContainer.querySelectorAll(".sub-form-row").forEach((row) => {
+    const yearEl = row.querySelector(".ms-year");
+    const eventEl = row.querySelector(".ms-event");
+    if (!yearEl && !eventEl) return;
+
+    const year = yearEl ? yearEl.value.trim() : "";
+    const event = eventEl ? eventEl.value.trim() : "";
+    if (!year && !event) return;
+
+    milestones[row.dataset.subId ||
+      ("ms" + Date.now() + Object.keys(milestones).length)] = {
+      year: year,
+      event: event
+    };
+  });
+
+  const genData = {
+    title: title,
+    order: order,
+    updatedAt: Date.now()
+  };
+  if (subtitle) genData.subtitle = subtitle;
+  if (period) genData.period = period;
+  if (story) genData.story = story;
+  if (quote) genData.quote = quote;
+  if (quoteAuthor) genData.quoteAuthor = quoteAuthor;
+  if (Object.keys(members).length) genData.members = members;
+  if (Object.keys(milestones).length) genData.milestones = milestones;
+
+  btnSaveGen.disabled = true;
+  btnSaveGen.textContent = "Menyimpan...";
+
+  try {
+    await withTimeout(
+      set(ref(db, "generations/" + id), genData),
+      DB_TIMEOUT,
+      "Timeout: penyimpanan generasi lebih dari " +
+        (DB_TIMEOUT / 1000) + " detik."
+    );
+
+    alert('Generasi "' + title + '" berhasil disimpan!');
+    cancelGenForm();
+    loadGenerations();
+  } catch (err) {
+    console.error("[Generasi] Save error:", err);
+    alert("Gagal menyimpan generasi: " + friendlyDbError(err));
+  } finally {
+    btnSaveGen.disabled = false;
+    btnSaveGen.textContent = "Simpan Generasi";
+  }
+});
+
+// Hapus generasi
+async function deleteGeneration(id, title) {
+  if (!confirm('Hapus generasi "' + (title || id) + '"? ' +
+    "Semua anggota & milestone di dalamnya ikut terhapus.")) return;
+
+  try {
+    await withTimeout(
+      remove(ref(db, "generations/" + id)),
+      DB_TIMEOUT,
+      "Gagal menghapus generasi: timeout."
+    );
+    loadGenerations();
+  } catch (err) {
+    console.error(err);
+    alert("Gagal menghapus generasi: " + friendlyDbError(err));
+  }
+}
+
+// =========================================================
+// 10. KALENDER CRUD (ACARA)
+// =========================================================
+// Data disimpan di path "events" — dibaca oleh kalender.js
+// dengan format: { date: "YYYY-MM-DD", type, title,
+//                  description, yearly, createdAt }
+
+const eventList = document.getElementById("eventList");
+const eventListContainer = document.getElementById("eventListContainer");
+const eventFormContainer = document.getElementById("eventFormContainer");
+const eventFormTitle = document.getElementById("eventFormTitle");
+const eventForm = document.getElementById("eventForm");
+const btnAddEvent = document.getElementById("btnAddEvent");
+const btnCancelEvent = document.getElementById("btnCancelEvent");
+const btnCancelEvent2 = document.getElementById("btnCancelEvent2");
+const btnSaveEvent = document.getElementById("btnSaveEvent");
+
+let editingEventId = null;
+let editingEventCreatedAt = null;
+
+const EVENT_TYPE_LABELS = {
+  birthday: "🎂 Ulang Tahun",
+  anniversary: "💍 Anniversary",
+  reunion: "👨‍👩‍👧‍👦 Reuni",
+  other: "📅 Acara Lain"
+};
+
+btnAddEvent?.addEventListener("click", () => showEventForm(null));
+btnCancelEvent?.addEventListener("click", cancelEventForm);
+btnCancelEvent2?.addEventListener("click", cancelEventForm);
+
+async function loadEvents() {
+  if (!eventList) return;
+  eventList.innerHTML = '<div class="gen-empty">Memuat acara...</div>';
+
+  try {
+    const snap = await withTimeout(
+      get(ref(db, "events")),
+      DB_TIMEOUT,
+      "Gagal memuat acara: timeout."
+    );
+
+    if (!snap.exists()) {
+      eventList.innerHTML =
+        '<div class="gen-empty">Belum ada acara. Klik "+ Tambah Acara" untuk membuat.</div>';
+      return;
+    }
+
+    const events = [];
+    snap.forEach((child) => {
+      events.push({ id: child.key, ...child.val() });
+    });
+    events.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+    eventList.innerHTML = "";
+    events.forEach((ev) => {
+      const typeLabel = EVENT_TYPE_LABELS[ev.type] || EVENT_TYPE_LABELS.other;
+      const card = document.createElement("div");
+      card.className = "gen-list-card";
+      card.innerHTML = `
+        <div class="gen-list-info">
+          <strong>${escapeHtml(ev.title || "(tanpa judul)")}</strong>
+          <span>${escapeHtml(typeLabel)}${ev.yearly ? " • Berulang tiap tahun" : ""}</span>
+          <small>${escapeHtml(ev.date || "—")}${ev.description ? " • " + escapeHtml(ev.description) : ""}</small>
+        </div>
+        <div class="gen-list-actions">
+          <button type="button" class="btn-edit">Edit</button>
+          <button type="button" class="btn-delete">Hapus</button>
+        </div>
+      `;
+      card.querySelector(".btn-edit").addEventListener("click", () => showEventForm(ev));
+      card.querySelector(".btn-delete").addEventListener("click", () => deleteEvent(ev.id, ev.title));
+      eventList.appendChild(card);
+    });
+  } catch (err) {
+    console.error("[Kalender] Load error:", err);
+    eventList.innerHTML =
+      '<div class="gen-empty">Gagal memuat: ' + friendlyDbError(err) + "</div>";
+  }
+}
+
+function showEventForm(ev) {
+  editingEventId = ev ? ev.id : null;
+  editingEventCreatedAt = ev ? (ev.createdAt || null) : null;
+
+  if (eventListContainer) eventListContainer.hidden = true;
+  eventFormContainer.hidden = false;
+
+  eventFormTitle.textContent = ev ? "Edit Acara" : "Tambah Acara Baru";
+
+  document.getElementById("eventDate").value = ev && ev.date ? ev.date : "";
+  document.getElementById("eventType").value = ev && ev.type ? ev.type : "other";
+  document.getElementById("eventTitle").value = ev ? (ev.title || "") : "";
+  document.getElementById("eventDesc").value = ev ? (ev.description || "") : "";
+  document.getElementById("eventYearly").checked = ev ? !!ev.yearly : false;
+}
+
+function cancelEventForm() {
+  if (eventListContainer) eventListContainer.hidden = false;
+  eventFormContainer.hidden = true;
+  editingEventId = null;
+  editingEventCreatedAt = null;
+}
+
+eventForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+
+  const date = document.getElementById("eventDate").value;
+  const title = document.getElementById("eventTitle").value.trim();
+
+  if (!date) {
+    alert("Tanggal wajib diisi.");
+    return;
+  }
+  if (!title) {
+    alert("Judul wajib diisi.");
+    return;
+  }
+
+  const payload = {
+    date: date,
+    type: document.getElementById("eventType").value || "other",
+    title: title,
+    description: document.getElementById("eventDesc").value.trim(),
+    yearly: document.getElementById("eventYearly").checked
+  };
+
+  if (editingEventId) {
+    // Edit: pertahankan createdAt asli
+    payload.createdAt = editingEventCreatedAt || Date.now();
+    await saveEventToDb(payload, "events/" + editingEventId);
+  } else {
+    payload.createdAt = Date.now();
+    await saveEventToDb(payload, null);
+  }
+});
+
+async function saveEventToDb(payload, path) {
+  btnSaveEvent.disabled = true;
+  btnSaveEvent.textContent = "Menyimpan...";
+
+  try {
+    const dbRef = path ? ref(db, path) : push(ref(db, "events"));
+    await withTimeout(
+      set(dbRef, payload),
+      DB_TIMEOUT,
+      "Timeout: penyimpanan acara lebih dari " +
+        (DB_TIMEOUT / 1000) + " detik."
+    );
+
+    alert('Acara "' + payload.title + '" berhasil disimpan!');
+    cancelEventForm();
+    loadEvents();
+  } catch (err) {
+    console.error("[Kalender] Save error:", err);
+    alert("Gagal menyimpan acara: " + friendlyDbError(err));
+  } finally {
+    btnSaveEvent.disabled = false;
+    btnSaveEvent.textContent = "Simpan Acara";
+  }
+}
+
+async function deleteEvent(id, title) {
+  if (!confirm('Hapus acara "' + (title || "ini") + '"?')) return;
+
+  try {
+    await withTimeout(
+      remove(ref(db, "events/" + id)),
+      DB_TIMEOUT,
+      "Gagal menghapus acara: timeout."
+    );
+    loadEvents();
+  } catch (err) {
+    console.error(err);
+    alert("Gagal menghapus acara: " + friendlyDbError(err));
+  }
+}
+
+// =========================================================
+// 11. SEJARAH CRUD (ARTIKEL)
+// =========================================================
+// Data disimpan di path "history" — dibaca oleh sejarah.js
+// dengan format: { title, category, excerpt, body,
+//                  createdAt, author? }
+
+const articleList = document.getElementById("articleList");
+const articleListContainer = document.getElementById("articleListContainer");
+const articleFormContainer = document.getElementById("articleFormContainer");
+const articleFormTitle = document.getElementById("articleFormTitle");
+const articleForm = document.getElementById("articleForm");
+const btnAddArticle = document.getElementById("btnAddArticle");
+const btnCancelArticle = document.getElementById("btnCancelArticle");
+const btnCancelArticle2 = document.getElementById("btnCancelArticle2");
+const btnSaveArticle = document.getElementById("btnSaveArticle");
+
+let editingArticleId = null;
+let editingArticleCreatedAt = null;
+
+btnAddArticle?.addEventListener("click", () => showArticleForm(null));
+btnCancelArticle?.addEventListener("click", cancelArticleForm);
+btnCancelArticle2?.addEventListener("click", cancelArticleForm);
+
+async function loadArticles() {
+  if (!articleList) return;
+  articleList.innerHTML = '<div class="gen-empty">Memuat artikel...</div>';
+
+  try {
+    const snap = await withTimeout(
+      get(ref(db, "history")),
+      DB_TIMEOUT,
+      "Gagal memuat artikel: timeout."
+    );
+
+    if (!snap.exists()) {
+      articleList.innerHTML =
+        '<div class="gen-empty">Belum ada artikel. Klik "+ Tambah Artikel" untuk membuat.</div>';
+      return;
+    }
+
+    const articles = [];
+    snap.forEach((child) => {
+      articles.push({ id: child.key, ...child.val() });
+    });
+    articles.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+    articleList.innerHTML = "";
+    articles.forEach((a) => {
+      const dateStr = a.createdAt
+        ? new Date(a.createdAt).toLocaleDateString("id-ID", {
+            day: "numeric", month: "short", year: "numeric"
+          })
+        : "";
+
+      const card = document.createElement("div");
+      card.className = "gen-list-card";
+      card.innerHTML = `
+        <div class="gen-list-info">
+          <strong>${escapeHtml(a.title || "(tanpa judul)")}</strong>
+          ${a.category ? `<span>${escapeHtml(a.category)}</span>` : ""}
+          <small>${dateStr ? escapeHtml(dateStr) : "—"}${a.excerpt ? " • " + escapeHtml(a.excerpt) : ""}</small>
+        </div>
+        <div class="gen-list-actions">
+          <button type="button" class="btn-edit">Edit</button>
+          <button type="button" class="btn-delete">Hapus</button>
+        </div>
+      `;
+      card.querySelector(".btn-edit").addEventListener("click", () => showArticleForm(a));
+      card.querySelector(".btn-delete").addEventListener("click", () => deleteArticle(a.id, a.title));
+      articleList.appendChild(card);
+    });
+  } catch (err) {
+    console.error("[Sejarah] Load error:", err);
+    articleList.innerHTML =
+      '<div class="gen-empty">Gagal memuat: ' + friendlyDbError(err) + "</div>";
+  }
+}
+
+function showArticleForm(a) {
+  editingArticleId = a ? a.id : null;
+  editingArticleCreatedAt = a ? (a.createdAt || null) : null;
+
+  if (articleListContainer) articleListContainer.hidden = true;
+  articleFormContainer.hidden = false;
+
+  articleFormTitle.textContent = a ? "Edit Artikel" : "Tambah Artikel Baru";
+
+  document.getElementById("articleTitle").value = a ? (a.title || "") : "";
+  document.getElementById("articleCategory").value =
+    a && a.category ? a.category : "asal-usul";
+  document.getElementById("articleExcerpt").value = a ? (a.excerpt || "") : "";
+  document.getElementById("articleBody").value = a ? (a.body || "") : "";
+}
+
+function cancelArticleForm() {
+  if (articleListContainer) articleListContainer.hidden = false;
+  articleFormContainer.hidden = true;
+  editingArticleId = null;
+  editingArticleCreatedAt = null;
+}
+
+articleForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+
+  const title = document.getElementById("articleTitle").value.trim();
+  const body = document.getElementById("articleBody").value.trim();
+
+  if (!title) {
+    alert("Judul wajib diisi.");
+    return;
+  }
+  if (!body) {
+    alert("Isi artikel wajib diisi.");
+    return;
+  }
+
+  const payload = {
+    title: title,
+    category: document.getElementById("articleCategory").value || "lainnya",
+    excerpt: document.getElementById("articleExcerpt").value.trim(),
+    body: body,
+    createdAt: editingArticleId
+      ? (editingArticleCreatedAt || Date.now())
+      : Date.now()
+  };
+
+  btnSaveArticle.disabled = true;
+  btnSaveArticle.textContent = "Menyimpan...";
+
+  try {
+    const dbRef = editingArticleId
+      ? ref(db, "history/" + editingArticleId)
+      : push(ref(db, "history"));
+    await withTimeout(
+      set(dbRef, payload),
+      DB_TIMEOUT,
+      "Timeout: penyimpanan artikel lebih dari " +
+        (DB_TIMEOUT / 1000) + " detik."
+    );
+
+    alert('Artikel "' + title + '" berhasil disimpan!');
+    cancelArticleForm();
+    loadArticles();
+  } catch (err) {
+    console.error("[Sejarah] Save error:", err);
+    alert("Gagal menyimpan artikel: " + friendlyDbError(err));
+  } finally {
+    btnSaveArticle.disabled = false;
+    btnSaveArticle.textContent = "Simpan Artikel";
+  }
+});
+
+async function deleteArticle(id, title) {
+  if (!confirm('Hapus artikel "' + (title || "ini") + '"?')) return;
+
+  try {
+    await withTimeout(
+      remove(ref(db, "history/" + id)),
+      DB_TIMEOUT,
+      "Gagal menghapus artikel: timeout."
+    );
+    loadArticles();
+  } catch (err) {
+    console.error(err);
+    alert("Gagal menghapus artikel: " + friendlyDbError(err));
+  }
+}
+
+// =========================================================
+// 12. HELPER: HTML ESCAPE + OPTION BUILDER
+// =========================================================
+
+function escapeHtml(str) {
+  if (str == null) return "";
+  return String(str)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function escapeAttr(str) { return escapeHtml(str); }
+
+function buildMonthOptions(selected) {
+  const months = [
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+  ];
+  return months.map((m, i) =>
+    '<option value="' + (i + 1) + '"' +
+    (String(selected) === String(i + 1) ? " selected" : "") +
+    ">" + m + "</option>"
+  ).join("");
+}
+
+function buildDayOptions(selected) {
+  let html = "";
+  for (let d = 1; d <= 31; d++) {
+    html += '<option value="' + d + '"' +
+      (String(selected) === String(d) ? " selected" : "") +
+      ">" + d + "</option>";
+  }
+  return html;
+}
