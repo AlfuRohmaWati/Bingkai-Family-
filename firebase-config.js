@@ -14,13 +14,13 @@
    ========================================================== */
 
 const firebaseConfig = {
-  apiKey: "AIzaSyC3f28O-x79T0DICMzAHO9oTl0uxvmxtLE",
-  authDomain: "bingkai-family-hartono.firebaseapp.com",
-  databaseURL: "https://bingkai-family-hartono-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "bingkai-family-hartono",
-  storageBucket: "bingkai-family-hartono.firebasestorage.app",
-  messagingSenderId: "579275237826",
-  appId: "1:579275237826:web:4bad74caf5d3482a74ce5b"
+  apiKey: "AIzaSyAItulM_Iy7y7iu7RFhUVQ-jAflEeJ4GiQ",
+  authDomain: "bingkai-family-alfu.firebaseapp.com",
+  databaseURL: "https://bingkai-family-alfu-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "bingkai-family-alfu",
+  storageBucket: "bingkai-family-alfu.firebasestorage.app",
+  messagingSenderId: "55615884157",
+  appId: "1:55615884157:web:177fd216900e05c39c1a14"
 };
 
 export { firebaseConfig };
